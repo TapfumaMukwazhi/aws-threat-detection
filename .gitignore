@@ -8,3 +8,4 @@ credentials*
 .vscode/
 *.zip
 out.json
+.pytest_cache/

@@ -1,0 +1,35 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "SendAlerts",
+      "Effect": "Allow",
+      "Action": "sns:Publish",
+      "Resource": "arn:aws:sns:REGION:ACCOUNT_ID:threat-alerts"
+    },
+    {
+      "Sid": "CloseOpenAdminPorts",
+      "Effect": "Allow",
+      "Action": "ec2:RevokeSecurityGroupIngress",
+      "Resource": "arn:aws:ec2:REGION:ACCOUNT_ID:security-group/*"
+    },
+    {
+      "Sid": "RelockPublicBuckets",
+      "Effect": "Allow",
+      "Action": "s3:PutBucketPublicAccessBlock",
+      "Resource": "arn:aws:s3:::*"
+    },
+    {
+      "Sid": "RestartStoppedTrails",
+      "Effect": "Allow",
+      "Action": "cloudtrail:StartLogging",
+      "Resource": "arn:aws:cloudtrail:REGION:ACCOUNT_ID:trail/*"
+    },
+    {
+      "Sid": "OptionalAiSummaries",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": "*"
+    }
+  ]
+}
