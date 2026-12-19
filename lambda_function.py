@@ -9,6 +9,7 @@ from responder.s3_public import find_external_account_grants, find_public_bucket
 from responder.cloudtrail_tamper import TAMPER_EVENTS, find_cloudtrail_tampering, restart_logging
 from responder.root_login import find_root_login
 from responder.incident_report import make_subject, summarize_incident
+from responder.mitre import mitre_for
 
 AUTO_REMEDIATE = os.environ.get("AUTO_REMEDIATE", "true").lower() == "true"
 USE_AI = os.environ.get("USE_AI", "false").lower() == "true"
@@ -109,9 +110,11 @@ def lambda_handler(event, context, clients=None):
         print("No threat detected.")
         return {"alerts": [], "actions": []}
 
+    mitre = mitre_for(event_name, alerts)
     message = "\n".join([
         "THREAT DETECTED",
         *alerts,
+        f"MITRE ATT&CK: {mitre}",
         "",
         "RESPONSE",
         *actions,
@@ -124,7 +127,7 @@ def lambda_handler(event, context, clients=None):
     ])
     if USE_AI:
         bedrock = clients.get("bedrock") or boto3.client("bedrock-runtime")
-        summary = summarize_incident(bedrock, alerts, actions, detail)
+        summary = summarize_incident(bedrock, alerts, actions, detail, mitre)
         message += "\n\nAI INCIDENT SUMMARY (review before acting):\n" + summary
 
     print(message)
