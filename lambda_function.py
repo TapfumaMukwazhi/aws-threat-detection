@@ -4,6 +4,9 @@ import os
 import boto3
 
 from responder.detections import find_open_admin_ports
+from responder.remediation import close_open_admin_ports
+
+AUTO_REMEDIATE = os.environ.get("AUTO_REMEDIATE", "true").lower() == "true"
 
 
 def describe_actor(detail):
@@ -11,41 +14,58 @@ def describe_actor(detail):
     return identity.get("arn") or identity.get("type", "unknown")
 
 
-def lambda_handler(event, context):
+def handle_sg_ingress(detail, ec2):
+    group_id = (detail.get("requestParameters") or {}).get("groupId", "unknown")
+    findings = find_open_admin_ports(detail)
+    alerts = [
+        f"[HIGH] {f['service']} (port {f['port']}) opened to {', '.join(f['cidrs'])} "
+        f"on security group {group_id}"
+        for f in findings
+    ]
+    actions = []
+    if findings:
+        if AUTO_REMEDIATE:
+            actions = close_open_admin_ports(ec2, group_id, findings)
+        else:
+            actions = ["Auto-remediation is OFF (alert only)."]
+    return alerts, actions
+
+
+def lambda_handler(event, context, ec2=None):
     detail = event.get("detail", {})
     event_name = detail.get("eventName")
     print(f"Received {event_name} from {describe_actor(detail)}")
 
-    alerts = []
+    alerts, actions = [], []
     if event_name == "AuthorizeSecurityGroupIngress":
-        group_id = (detail.get("requestParameters") or {}).get("groupId", "unknown")
-        for f in find_open_admin_ports(detail):
-            alerts.append(
-                f"[HIGH] {f['service']} (port {f['port']}) opened to {', '.join(f['cidrs'])} "
-                f"on security group {group_id}"
-            )
+        alerts, actions = handle_sg_ingress(detail, ec2 or boto3.client("ec2"))
 
     if not alerts:
         print("No threat detected.")
-        return {"alerts": []}
+        return {"alerts": [], "actions": []}
 
     message = "\n".join([
         "THREAT DETECTED",
         *alerts,
         "",
-        f"Who:   {describe_actor(detail)}",
-        f"From:  {detail.get('sourceIPAddress', 'unknown')}",
-        f"When:  {detail.get('eventTime', 'unknown')}",
+        "RESPONSE",
+        *actions,
+        "",
+        f"Who:    {describe_actor(detail)}",
+        f"From:   {detail.get('sourceIPAddress', 'unknown')}",
+        f"When:   {detail.get('eventTime', 'unknown')}",
         f"Region: {detail.get('awsRegion', 'unknown')}",
-        f"Event: {event_name}",
+        f"Event:  {event_name}",
     ])
     print(message)
 
     topic_arn = os.environ.get("TOPIC_ARN")
     if topic_arn:
+        remediated = any(a.startswith("REMEDIATED") for a in actions)
+        prefix = "THREAT CONTAINED" if remediated else "THREAT"
         boto3.client("sns").publish(
             TopicArn=topic_arn,
-            Subject=f"THREAT: {alerts[0][:80]}",
+            Subject=f"{prefix}: {alerts[0][:80]}",
             Message=message,
         )
-    return {"alerts": alerts}
+    return {"alerts": alerts, "actions": actions}

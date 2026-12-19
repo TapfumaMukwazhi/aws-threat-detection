@@ -1,0 +1,14 @@
+{
+  "detail": {
+    "eventName": "AuthorizeSecurityGroupIngress",
+    "userIdentity": {"type": "IAMUser", "arn": "arn:aws:iam::111122223333:user/attacker"},
+    "requestParameters": {
+      "groupId": "sg-0bbb",
+      "ipPermissions": {"items": [
+        {"ipProtocol": "-1",
+         "ipRanges": {"items": [{"cidrIp": "0.0.0.0/0"}]},
+         "ipv6Ranges": {"items": [{"cidrIpv6": "::/0"}]}}
+      ]}
+    }
+  }
+}
