@@ -8,8 +8,10 @@ from responder.remediation import close_open_admin_ports
 from responder.s3_public import find_external_account_grants, find_public_bucket_change, relock_bucket
 from responder.cloudtrail_tamper import TAMPER_EVENTS, find_cloudtrail_tampering, restart_logging
 from responder.root_login import find_root_login
+from responder.incident_report import make_subject, summarize_incident
 
 AUTO_REMEDIATE = os.environ.get("AUTO_REMEDIATE", "true").lower() == "true"
+USE_AI = os.environ.get("USE_AI", "false").lower() == "true"
 S3_EVENTS = {"DeleteBucketPublicAccessBlock", "PutBucketPublicAccessBlock", "PutBucketPolicy"}
 
 
@@ -120,6 +122,11 @@ def lambda_handler(event, context, clients=None):
         f"Region: {detail.get('awsRegion', 'unknown')}",
         f"Event:  {event_name}",
     ])
+    if USE_AI:
+        bedrock = clients.get("bedrock") or boto3.client("bedrock-runtime")
+        summary = summarize_incident(bedrock, alerts, actions, detail)
+        message += "\n\nAI INCIDENT SUMMARY (review before acting):\n" + summary
+
     print(message)
 
     topic_arn = os.environ.get("TOPIC_ARN")
@@ -128,7 +135,7 @@ def lambda_handler(event, context, clients=None):
         prefix = "THREAT CONTAINED" if remediated else "THREAT"
         boto3.client("sns").publish(
             TopicArn=topic_arn,
-            Subject=f"{prefix}: {alerts[0][:80]}",
+            Subject=make_subject(prefix, alerts[0]),
             Message=message,
         )
     return {"alerts": alerts, "actions": actions}
