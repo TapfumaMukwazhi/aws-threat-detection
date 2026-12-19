@@ -1,0 +1,19 @@
+{
+  "detail-type": "AWS API Call via CloudTrail",
+  "source": "aws.ec2",
+  "detail": {
+    "eventSource": "ec2.amazonaws.com",
+    "eventName": "AuthorizeSecurityGroupIngress",
+    "eventTime": "2026-12-19T12:00:00Z",
+    "awsRegion": "us-east-2",
+    "sourceIPAddress": "203.0.113.10",
+    "userIdentity": {"type": "IAMUser", "arn": "arn:aws:iam::111122223333:user/attacker"},
+    "requestParameters": {
+      "groupId": "sg-0123456789abcdef0",
+      "ipPermissions": {"items": [
+        {"ipProtocol": "tcp", "fromPort": 22, "toPort": 22,
+         "ipRanges": {"items": [{"cidrIp": "0.0.0.0/0"}]}, "ipv6Ranges": {}}
+      ]}
+    }
+  }
+}

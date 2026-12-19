@@ -1,0 +1,15 @@
+{
+  "detail": {
+    "eventName": "AuthorizeSecurityGroupIngress",
+    "userIdentity": {"type": "IAMUser", "arn": "arn:aws:iam::111122223333:user/dev"},
+    "requestParameters": {
+      "groupId": "sg-0aaa",
+      "ipPermissions": {"items": [
+        {"ipProtocol": "tcp", "fromPort": 443, "toPort": 443,
+         "ipRanges": {"items": [{"cidrIp": "0.0.0.0/0"}]}},
+        {"ipProtocol": "tcp", "fromPort": 22, "toPort": 22,
+         "ipRanges": {"items": [{"cidrIp": "10.0.0.0/8"}]}}
+      ]}
+    }
+  }
+}

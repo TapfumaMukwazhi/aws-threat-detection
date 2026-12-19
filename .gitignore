@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+*.pem
+credentials*
+.DS_Store
+.vscode/
+*.zip
+out.json
