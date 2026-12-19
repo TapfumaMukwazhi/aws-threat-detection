@@ -1,0 +1,5 @@
+{"detail": {"eventName": "AuthorizeSecurityGroupIngress", "eventTime": "2026-12-19T06:28:54Z", "awsRegion": "us-east-2",
+ "userAgent": "stratus-red-team",
+ "userIdentity": {"type": "IAMUser", "arn": "arn:aws:iam::111122223333:user/attacker"},
+ "requestParameters": {"groupId": "sg-0ccc", "ipPermissions": {},
+   "ipProtocol": "tcp", "fromPort": 22, "toPort": 22, "cidrIp": "0.0.0.0/0"}}}

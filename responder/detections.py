@@ -14,7 +14,24 @@ def find_open_admin_ports(detail):
     findings = []
     params = detail.get("requestParameters") or {}
 
-    for perm in _items(params, "ipPermissions"):
+    permissions = list(_items(params, "ipPermissions"))
+
+    # Legacy/simplified API form: the rule is sent as TOP-LEVEL fields instead of
+    # inside ipPermissions (e.g. Go SDK: CidrIp/FromPort/ToPort/IpProtocol).
+    # Found by Stratus Red Team - without this, the attack slipped past detection.
+    if params.get("cidrIp") or params.get("cidrIpv6"):
+        legacy = {
+            "ipProtocol": params.get("ipProtocol"),
+            "fromPort": params.get("fromPort"),
+            "toPort": params.get("toPort"),
+        }
+        if params.get("cidrIp"):
+            legacy["ipRanges"] = {"items": [{"cidrIp": params["cidrIp"]}]}
+        if params.get("cidrIpv6"):
+            legacy["ipv6Ranges"] = {"items": [{"cidrIpv6": params["cidrIpv6"]}]}
+        permissions.append(legacy)
+
+    for perm in permissions:
         protocol = str(perm.get("ipProtocol"))
         from_port = perm.get("fromPort")
         to_port = perm.get("toPort")
