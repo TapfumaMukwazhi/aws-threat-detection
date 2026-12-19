@@ -7,6 +7,7 @@ from responder.detections import find_open_admin_ports
 from responder.remediation import close_open_admin_ports
 from responder.s3_public import find_public_bucket_change, relock_bucket
 from responder.cloudtrail_tamper import TAMPER_EVENTS, find_cloudtrail_tampering, restart_logging
+from responder.root_login import find_root_login
 
 AUTO_REMEDIATE = os.environ.get("AUTO_REMEDIATE", "true").lower() == "true"
 S3_EVENTS = {"DeleteBucketPublicAccessBlock", "PutBucketPublicAccessBlock", "PutBucketPolicy"}
@@ -61,6 +62,17 @@ def handle_cloudtrail_tamper(detail, clients):
     return alerts, actions
 
 
+def handle_console_login(detail, clients):
+    result = find_root_login(detail)
+    if not result:
+        return [], []
+    severity, reason = result
+    alerts = [f"[{severity}] {reason}"]
+    actions = ["ALERT ONLY: a sign-in cannot be undone. If this wasn't you, change the root password, "
+               "check MFA devices, and review CloudTrail for what happened next."]
+    return alerts, actions
+
+
 def lambda_handler(event, context, clients=None):
     detail = event.get("detail", {})
     event_name = detail.get("eventName")
@@ -78,6 +90,8 @@ def lambda_handler(event, context, clients=None):
         alerts, actions = handle_s3_public(detail, clients)
     elif event_name in TAMPER_EVENTS:
         alerts, actions = handle_cloudtrail_tamper(detail, clients)
+    elif event_name == "ConsoleLogin":
+        alerts, actions = handle_console_login(detail, clients)
 
     if not alerts:
         print("No threat detected.")

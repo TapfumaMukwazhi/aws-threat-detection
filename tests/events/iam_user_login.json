@@ -1,0 +1,3 @@
+{"detail-type": "AWS Console Sign In via CloudTrail", "detail": {"eventName": "ConsoleLogin",
+ "userIdentity": {"type": "IAMUser", "arn": "arn:aws:iam::111122223333:user/dev"},
+ "responseElements": {"ConsoleLogin": "Success"}, "additionalEventData": {"MFAUsed": "Yes"}}}

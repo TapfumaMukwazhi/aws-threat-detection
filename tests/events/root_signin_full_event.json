@@ -1,0 +1,15 @@
+{
+  "id": "11111111-2222-3333-4444-555555555555",
+  "detail-type": "AWS Console Sign In via CloudTrail",
+  "source": "aws.signin",
+  "account": "111122223333",
+  "time": "2026-12-19T12:00:00Z",
+  "region": "us-east-1",
+  "resources": [],
+  "detail": {
+    "eventName": "ConsoleLogin",
+    "userIdentity": {"type": "Root", "arn": "arn:aws:iam::111122223333:root"},
+    "responseElements": {"ConsoleLogin": "Success"},
+    "additionalEventData": {"MFAUsed": "No"}
+  }
+}
