@@ -1,0 +1,4 @@
+{"detail": {"eventName": "PutBucketPolicy",
+ "userIdentity": {"type": "IAMUser", "arn": "arn:aws:iam::111122223333:user/attacker"},
+ "requestParameters": {"bucketName": "example-data-bucket", "bucketPolicy": {"Version": "2012-10-17",
+   "Statement": [{"Effect": "Allow", "Principal": "*", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::example-data-bucket/*"}]}}}}

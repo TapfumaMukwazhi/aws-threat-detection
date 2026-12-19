@@ -1,0 +1,4 @@
+{"detail": {"eventName": "PutBucketPublicAccessBlock",
+ "userIdentity": {"type": "AssumedRole", "arn": "arn:aws:sts::111122223333:assumed-role/threat-responder-role/threat-responder"},
+ "requestParameters": {"bucketName": "example-data-bucket", "PublicAccessBlockConfiguration": {
+   "BlockPublicAcls": true, "IgnorePublicAcls": true, "BlockPublicPolicy": true, "RestrictPublicBuckets": true}}}}

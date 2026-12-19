@@ -1,0 +1,4 @@
+{"detail": {"eventName": "PutBucketPublicAccessBlock",
+ "userIdentity": {"type": "IAMUser", "arn": "arn:aws:iam::111122223333:user/attacker"},
+ "requestParameters": {"bucketName": "example-data-bucket", "PublicAccessBlockConfiguration": {
+   "BlockPublicAcls": false, "IgnorePublicAcls": false, "BlockPublicPolicy": false, "RestrictPublicBuckets": false}}}}

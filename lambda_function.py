@@ -5,8 +5,10 @@ import boto3
 
 from responder.detections import find_open_admin_ports
 from responder.remediation import close_open_admin_ports
+from responder.s3_public import find_public_bucket_change, relock_bucket
 
 AUTO_REMEDIATE = os.environ.get("AUTO_REMEDIATE", "true").lower() == "true"
+S3_EVENTS = {"DeleteBucketPublicAccessBlock", "PutBucketPublicAccessBlock", "PutBucketPolicy"}
 
 
 def describe_actor(detail):
@@ -14,7 +16,7 @@ def describe_actor(detail):
     return identity.get("arn") or identity.get("type", "unknown")
 
 
-def handle_sg_ingress(detail, ec2):
+def handle_sg_ingress(detail, clients):
     group_id = (detail.get("requestParameters") or {}).get("groupId", "unknown")
     findings = find_open_admin_ports(detail)
     alerts = [
@@ -25,20 +27,35 @@ def handle_sg_ingress(detail, ec2):
     actions = []
     if findings:
         if AUTO_REMEDIATE:
-            actions = close_open_admin_ports(ec2, group_id, findings)
+            actions = close_open_admin_ports(clients["ec2"], group_id, findings)
         else:
             actions = ["Auto-remediation is OFF (alert only)."]
     return alerts, actions
 
 
-def lambda_handler(event, context, ec2=None):
+def handle_s3_public(detail, clients):
+    bucket, reason = find_public_bucket_change(detail)
+    if not reason:
+        return [], []
+    alerts = [f"[HIGH] S3 bucket {bucket} exposed: {reason}"]
+    if AUTO_REMEDIATE:
+        actions = [relock_bucket(clients["s3"], bucket)]
+    else:
+        actions = ["Auto-remediation is OFF (alert only)."]
+    return alerts, actions
+
+
+def lambda_handler(event, context, clients=None):
     detail = event.get("detail", {})
     event_name = detail.get("eventName")
     print(f"Received {event_name} from {describe_actor(detail)}")
+    clients = clients or {"ec2": boto3.client("ec2"), "s3": boto3.client("s3")}
 
     alerts, actions = [], []
     if event_name == "AuthorizeSecurityGroupIngress":
-        alerts, actions = handle_sg_ingress(detail, ec2 or boto3.client("ec2"))
+        alerts, actions = handle_sg_ingress(detail, clients)
+    elif event_name in S3_EVENTS:
+        alerts, actions = handle_s3_public(detail, clients)
 
     if not alerts:
         print("No threat detected.")
