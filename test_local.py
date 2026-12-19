@@ -17,8 +17,14 @@ class FakeS3:
         print(f"  (fake S3) re-lock {Bucket}: {PublicAccessBlockConfiguration}")
 
 
+class FakeCloudTrail:
+    """Pretends to be the CloudTrail API."""
+    def start_logging(self, Name):
+        print(f"  (fake CloudTrail) start logging on {Name}")
+
+
 for path in sys.argv[1:]:
     print(f"\n===== {path} =====")
     with open(path) as fh:
-        result = lambda_handler(json.load(fh), None, clients={"ec2": FakeEC2(), "s3": FakeS3()})
+        result = lambda_handler(json.load(fh), None, clients={"ec2": FakeEC2(), "s3": FakeS3(), "cloudtrail": FakeCloudTrail()})
     print("Result:", result)

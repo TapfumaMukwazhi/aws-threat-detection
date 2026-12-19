@@ -6,6 +6,7 @@ import boto3
 from responder.detections import find_open_admin_ports
 from responder.remediation import close_open_admin_ports
 from responder.s3_public import find_public_bucket_change, relock_bucket
+from responder.cloudtrail_tamper import TAMPER_EVENTS, find_cloudtrail_tampering, restart_logging
 
 AUTO_REMEDIATE = os.environ.get("AUTO_REMEDIATE", "true").lower() == "true"
 S3_EVENTS = {"DeleteBucketPublicAccessBlock", "PutBucketPublicAccessBlock", "PutBucketPolicy"}
@@ -45,17 +46,38 @@ def handle_s3_public(detail, clients):
     return alerts, actions
 
 
+def handle_cloudtrail_tamper(detail, clients):
+    result = find_cloudtrail_tampering(detail)
+    if not result:
+        return [], []
+    trail, severity, reason, can_restart = result
+    alerts = [f"[{severity}] {reason} (trail: {trail})"]
+    if can_restart and AUTO_REMEDIATE:
+        actions = [restart_logging(clients["cloudtrail"], trail)]
+    elif can_restart:
+        actions = ["Auto-remediation is OFF (alert only)."]
+    else:
+        actions = ["MANUAL ACTION REQUIRED: this change cannot be safely auto-reversed. Investigate immediately."]
+    return alerts, actions
+
+
 def lambda_handler(event, context, clients=None):
     detail = event.get("detail", {})
     event_name = detail.get("eventName")
     print(f"Received {event_name} from {describe_actor(detail)}")
-    clients = clients or {"ec2": boto3.client("ec2"), "s3": boto3.client("s3")}
+    clients = clients or {
+        "ec2": boto3.client("ec2"),
+        "s3": boto3.client("s3"),
+        "cloudtrail": boto3.client("cloudtrail"),
+    }
 
     alerts, actions = [], []
     if event_name == "AuthorizeSecurityGroupIngress":
         alerts, actions = handle_sg_ingress(detail, clients)
     elif event_name in S3_EVENTS:
         alerts, actions = handle_s3_public(detail, clients)
+    elif event_name in TAMPER_EVENTS:
+        alerts, actions = handle_cloudtrail_tamper(detail, clients)
 
     if not alerts:
         print("No threat detected.")

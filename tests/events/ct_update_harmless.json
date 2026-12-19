@@ -1,0 +1,3 @@
+{"detail": {"eventName": "UpdateTrail",
+ "userIdentity": {"type": "IAMUser", "arn": "arn:aws:iam::111122223333:user/admin"},
+ "requestParameters": {"name": "security-trail", "isMultiRegionTrail": true, "enableLogFileValidation": true}}}
