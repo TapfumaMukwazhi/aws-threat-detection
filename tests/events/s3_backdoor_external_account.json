@@ -1,0 +1,7 @@
+{"detail": {"eventName": "PutBucketPolicy", "recipientAccountId": "111122223333", "eventTime": "2026-12-19T17:33:48Z", "awsRegion": "us-east-2",
+ "userAgent": "stratus-red-team",
+ "userIdentity": {"type": "IAMUser", "accountId": "111122223333", "arn": "arn:aws:iam::111122223333:user/attacker"},
+ "requestParameters": {"bucketName": "example-data-bucket", "bucketPolicy": {"Version": "2012-10-17", "Statement": [
+   {"Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::444455556666:root"},
+    "Action": ["s3:GetObject", "s3:ListBucket"],
+    "Resource": ["arn:aws:s3:::example-data-bucket", "arn:aws:s3:::example-data-bucket/*"]}]}}}}

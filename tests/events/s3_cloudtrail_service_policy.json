@@ -1,0 +1,5 @@
+{"detail": {"eventName": "PutBucketPolicy", "recipientAccountId": "111122223333",
+ "userIdentity": {"type": "IAMUser", "accountId": "111122223333", "arn": "arn:aws:iam::111122223333:user/dev"},
+ "requestParameters": {"bucketName": "example-trail-logs", "bucketPolicy": {"Version": "2012-10-17", "Statement": [
+   {"Effect": "Allow", "Principal": {"Service": "cloudtrail.amazonaws.com"}, "Action": "s3:PutObject",
+    "Resource": "arn:aws:s3:::example-trail-logs/AWSLogs/111122223333/*"}]}}}}

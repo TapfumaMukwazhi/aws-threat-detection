@@ -1,0 +1,5 @@
+{"detail": {"eventName": "PutBucketPolicy", "recipientAccountId": "111122223333",
+ "userIdentity": {"type": "IAMUser", "accountId": "111122223333", "arn": "arn:aws:iam::111122223333:user/dev"},
+ "requestParameters": {"bucketName": "example-data-bucket", "bucketPolicy": {"Version": "2012-10-17", "Statement": [
+   {"Effect": "Allow", "Principal": {"AWS": ["arn:aws:iam::111122223333:role/app-role"]}, "Action": "s3:GetObject",
+    "Resource": "arn:aws:s3:::example-data-bucket/*"}]}}}}

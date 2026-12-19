@@ -5,7 +5,7 @@ import boto3
 
 from responder.detections import find_open_admin_ports
 from responder.remediation import close_open_admin_ports
-from responder.s3_public import find_public_bucket_change, relock_bucket
+from responder.s3_public import find_external_account_grants, find_public_bucket_change, relock_bucket
 from responder.cloudtrail_tamper import TAMPER_EVENTS, find_cloudtrail_tampering, restart_logging
 from responder.root_login import find_root_login
 
@@ -38,6 +38,16 @@ def handle_sg_ingress(detail, clients):
 def handle_s3_public(detail, clients):
     bucket, reason = find_public_bucket_change(detail)
     if not reason:
+        external = find_external_account_grants(detail)
+        if external:
+            # Block Public Access does NOT stop grants to specific outside accounts, and deleting
+            # the policy could break legitimate sharing - so this one escalates to a human.
+            return (
+                [f"[HIGH] S3 bucket {bucket} policy grants access to OUTSIDE AWS account(s): {', '.join(external)} "
+                 "(possible data-exfiltration backdoor)"],
+                ["MANUAL ACTION REQUIRED: verify this account is a trusted partner. If not, remove the "
+                 "statement from the bucket policy and investigate who added it."],
+            )
         return [], []
     alerts = [f"[HIGH] S3 bucket {bucket} exposed: {reason}"]
     if AUTO_REMEDIATE:
