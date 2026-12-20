@@ -6,9 +6,13 @@
 # =============================================================================
 
 locals {
-  account_id  = data.aws_caller_identity.current.account_id
-  region      = "us-east-2"
-  github_repo = "TapfumaMukwazhi/aws-threat-detection"
+  account_id = data.aws_caller_identity.current.account_id
+  region     = "us-east-2"
+  # GitHub's OIDC `sub` claim pins IMMUTABLE IDs (owner@id/repo@id), not just names.
+  # If this repo were deleted and someone re-created the same name (repojacking),
+  # their tokens would carry a different repo ID and be rejected.
+  # Found via CloudTrail: the AssumeRoleWithWebIdentity principalId showed the real claim.
+  github_sub_prefix = "repo:TapfumaMukwazhi@188412402/aws-threat-detection@1503543818"
 
   # The only IAM roles the pipeline may manage, and the ceiling they must always keep.
   managed_roles = [
@@ -153,7 +157,7 @@ data "aws_iam_policy_document" "plan_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${local.github_repo}:pull_request"]
+      values   = ["${local.github_sub_prefix}:pull_request"]
     }
   }
 }
@@ -196,7 +200,7 @@ data "aws_iam_policy_document" "apply_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${local.github_repo}:environment:production"]
+      values   = ["${local.github_sub_prefix}:environment:production"]
     }
   }
 }
