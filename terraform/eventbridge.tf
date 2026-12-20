@@ -17,8 +17,9 @@ resource "aws_cloudwatch_event_target" "detect" {
 
 # ---------- Cross-region forwarding of root sign-ins (us-east-1 -> us-east-2) ----------
 resource "aws_iam_role" "forwarder" {
-  name               = "eventbridge-forwarder-role"
-  assume_role_policy = file("${path.module}/../infra/eventbridge-trust.json")
+  name                 = "eventbridge-forwarder-role"
+  assume_role_policy   = file("${path.module}/../infra/eventbridge-trust.json")
+  permissions_boundary = "arn:aws:iam::${local.account_id}:policy/threat-detection-boundary"
 }
 
 data "aws_iam_policy_document" "forwarder" {
