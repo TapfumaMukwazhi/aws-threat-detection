@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Pre-commit guardrails: the commit is REFUSED if any check fails.
+#
+# Enable once per clone:   git config core.hooksPath .githooks
+# Emergency bypass:        git commit --no-verify
+#   (CI runs the same checks on every push, so bypassing only delays the failure.)
+
+set -uo pipefail
+export PATH="$HOME/bin:$PATH"   # GUI git clients (e.g. VS Code) don't load ~/.zshrc
+
+PY=python3
+[ -x .venv/bin/python ] && PY=.venv/bin/python
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+fail=0
+
+run() {  # usage: run "<label>" <command...>
+  local label=$1; shift
+  printf '  %-26s' "$label"
+  if out=$("$@" 2>&1); then
+    echo "PASS"
+  else
+    echo "FAIL"
+    echo "$out" | tail -25 | sed 's/^/      /'
+    fail=1
+  fi
+}
+
+echo "pre-commit guardrails:"
+
+# 1. Secrets: scan only what is about to be committed. --redact keeps any hit out of the terminal.
+run "secrets (gitleaks)" gitleaks git --pre-commit --staged --redact --no-banner
+
+# 2-3. Terraform: formatting + security scan, only when Terraform changed.
+if echo "$staged" | grep -qE '\.tf$'; then
+  run "terraform fmt" terraform fmt -check -recursive terraform
+  run "IaC security (checkov)" checkov -d terraform --framework terraform --compact --quiet
+fi
+
+# 4. Detection logic: regression tests, only when Python or test events changed.
+if echo "$staged" | grep -qE '\.py$|^tests/'; then
+  run "unit tests (pytest)" "$PY" -m pytest -q
+fi
+
+if [ "$fail" -ne 0 ]; then
+  echo
+  echo "Commit blocked. Fix the failures above, then commit again."
+  exit 1
+fi
