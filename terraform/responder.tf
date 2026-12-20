@@ -16,6 +16,9 @@ resource "aws_sns_topic" "alerts" {
 resource "aws_iam_role" "responder" {
   name               = "threat-responder-role"
   assume_role_policy = file("${path.module}/../infra/lambda-trust.json")
+  # Hard ceiling (created in terraform/bootstrap). The CI pipeline may only edit this
+  # role while the boundary is attached, so it can never grant the Lambda more than this.
+  permissions_boundary = "arn:aws:iam::${local.account_id}:policy/threat-detection-boundary"
 }
 
 resource "aws_iam_role_policy_attachment" "responder_logs" {

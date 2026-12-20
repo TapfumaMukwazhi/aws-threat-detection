@@ -113,7 +113,7 @@ resource "aws_cloudtrail" "security" {
   #checkov:skip=CKV_AWS_35:SSE-S3 encrypts logs at rest; a KMS CMK is deferred (cost + key-policy complexity), noted in README.
   #checkov:skip=CKV_AWS_252:CloudTrail SNS only announces log-file delivery; real-time detection runs through EventBridge.
   #checkov:skip=CKV2_AWS_10:CloudWatch Logs integration exists for metric-filter alarms; EventBridge rules provide real-time detection instead.
-  name                         = local.trail_name
+  name                          = local.trail_name
   s3_bucket_name                = aws_s3_bucket.trail_logs.id
   is_multi_region_trail         = true
   include_global_service_events = true
