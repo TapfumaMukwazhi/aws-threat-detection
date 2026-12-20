@@ -4,6 +4,8 @@ Event-driven detection and response for an AWS account. When someone opens SSH t
 
 Built and tested in a live AWS account, then **red-teamed with [Stratus Red Team](https://github.com/DataDog/stratus-red-team)**. The red-team run found two real detection gaps, both fixed and covered by regression tests.
 
+The whole stack is **managed by Terraform and deployed by a keyless GitHub Actions pipeline**: OIDC instead of stored AWS keys, a read-only plan role for pull requests, an apply role gated by human approval, a permissions boundary, and security scanning (checkov, gitleaks) that **blocks insecure changes before they merge**. See [Infrastructure as code & secure CI/CD](#infrastructure-as-code--secure-cicd).
+
 ![Real alert: SSH opened to the internet, revoked automatically](docs/images/ssh-contained.png)
 
 ---
@@ -193,7 +195,7 @@ python3 -m pytest -q          # 29 tests, no AWS account needed
 
 ## Least-privilege IAM
 
-The Lambda role can do only these five things (`infra/responder-policy.json`), plus write its own logs:
+The Lambda role can do only these things (`terraform/responder.tf`), plus write its own logs:
 
 | Permission | Why |
 |---|---|
@@ -201,45 +203,118 @@ The Lambda role can do only these five things (`infra/responder-policy.json`), p
 | `ec2:RevokeSecurityGroupIngress` | remove a world-open rule (it can't *add* rules) |
 | `s3:PutBucketPublicAccessBlock` | turn protection back *on* (it can't read or delete data) |
 | `cloudtrail:StartLogging` | restart a trail (it can't stop or delete one) |
-| `bedrock:InvokeModel` | optional AI summary |
+| `bedrock:InvokeModel` on **one model** | optional AI summary (scoped to the Nova Micro inference profile + model, not `*`) |
+| `sqs:SendMessage` on the DLQ | park events that still fail after retries |
 
-Every permission only moves the account toward a safer state.
+Every permission only moves the account toward a safer state. On top of that, the role carries a **permissions boundary**, a hard ceiling that even an admin-level policy attached to it can't exceed (see below).
+
+---
+
+## Infrastructure as code & secure CI/CD
+
+The pipeline was first built with the AWS CLI, then **migrated to Terraform with zero downtime**, then put behind a keyless, gated deployment pipeline.
+
+### Zero-downtime migration from CLI to Terraform
+
+Instead of deleting and recreating the live pipeline (a gap in detection), 29 Terraform **`import` blocks** adopted the existing resources into state. The proof that code and reality matched:
+
+```text
+Plan: 29 to import, 0 to add, 15 to change, 0 to destroy.     ← changes were tags, 90-day log retention, same-code redeploy
+...
+terraform plan  →  No changes. Your infrastructure matches the configuration.
+```
+
+Then a live attack against the Terraform-managed stack: SSH opened at **03:28:18** → contained, with the alert in the inbox at **03:28:25 (7 s)**. Terraform also rewrote the CloudTrail bucket policy during the import (a `PutBucketPolicy` call, which the detector watches), and the detector **correctly stayed silent**: a live false-positive test.
+
+State lives in a hardened S3 bucket (versioned, encrypted, TLS-only, public access blocked, `prevent_destroy`) with **S3-native state locking**. The bucket name contains the account ID, so it's passed at `init` time and never committed.
+
+### Security scanning triage: 23 findings → 0
+
+checkov flagged 23 issues. Each got a decision, not a blanket fix or a blanket ignore:
+
+| Decision | Count | Examples |
+|---|---|---|
+| **Fixed** | 4 | **Lambda had no dead-letter queue**: a crash after retries would silently drop a real attack, so I added a DLQ + CloudWatch alarm. Scoped `bedrock:InvokeModel` from `*` to one model. Versioned the audit-log bucket. Abort stale uploads. |
+| **Accepted, with the reason written in the code** | 19 | Lambda-in-VPC (needs a ~$32/mo NAT for zero benefit here). Concurrency cap (**an attacker could flood events to exhaust it and suppress detection**). SNS KMS (the AWS-managed key blocks CloudWatch alarm delivery). CMKs, replication, X-Ray (deferred, cost). |
+
+Every accepted risk is a `#checkov:skip=CKV_…:<reason>` comment **inside the resource**, so a reviewer sees the decision next to the code, and the scan stays at `Failed checks: 0`.
+
+### Guardrails, in layers
+
+```text
+ laptop                     GitHub                                  AWS
+┌──────────────┐   push   ┌────────────────────────────┐  OIDC   ┌──────────────────────────────┐
+│ pre-commit   │ ───────► │ CI (required, no bypass):  │ ──────► │ gha-terraform-plan           │
+│  gitleaks    │          │  pytest · fmt/validate ·   │  (PR)   │   read-only, plan -lock=false│
+│  fmt         │          │  checkov · gitleaks        │         │                              │
+│  checkov     │          │ branch protection on main  │  merge  │ gha-terraform-apply          │
+│  pytest      │          │ production env: approval   │ ──────► │   scoped writes + boundary + │
+└──────────────┘          └────────────────────────────┘         │   explicit denies            │
+                                                                 └──────────────────────────────┘
+```
+
+| Layer | Control |
+|---|---|
+| **Laptop** | A versioned pre-commit hook (`.githooks/`) runs gitleaks, `terraform fmt`, checkov, and pytest, and **refuses the commit** on failure. Tested with a fake AWS key: blocked. |
+| **CI** | 4 required checks, **SHA-pinned actions** (a moved tag can't inject code, cf. the tj-actions compromise), read-only `GITHUB_TOKEN`, `persist-credentials: false`, pinned tool versions, checksum-verified gitleaks binary, full-history secret scan. |
+| **Branch protection** | No direct pushes to `main`, no force pushes, PR + all 4 checks required, **empty bypass list**. Tested: a direct push *by the repo admin* was rejected with `GH013: Repository rule violations`. |
+| **Keyless auth** | GitHub OIDC → `sts:AssumeRoleWithWebIdentity`. **No AWS keys exist anywhere.** Credentials last for one job. The account ID is a GitHub secret, so it's masked as `***` in public CI logs. |
+| **Two roles** | **Plan** (pull requests): read-only, never even writes a lock file. **Apply**: trusted only for the `production` environment, which requires `main` **and a human approval**, so the approval gate is enforced by **AWS IAM**, not just GitHub's UI. |
+| **Scoped apply** | Writes only to this project's named resources. It can edit the Lambda's IAM role **only while the role keeps the permissions boundary** (`iam:PermissionsBoundary` condition), so even a compromised pipeline can't make the Lambda an admin. |
+| **Explicit denies** | No `cloudtrail:StopLogging` / `DeleteTrail`, no reading, deleting, or shortening retention of audit logs, and **no touching the CI roles, the boundary, or the OIDC provider** (no self-escalation). These roles live in `terraform/bootstrap/`, which only a human applies. |
+
+### Finding: GitHub's OIDC `sub` now pins immutable IDs
+
+The first CI run **failed closed** with `Not authorized to perform sts:AssumeRoleWithWebIdentity`. CloudTrail's record of the rejected call showed the real claim:
+
+```text
+expected:  repo:TapfumaMukwazhi/aws-threat-detection:pull_request
+received:  repo:TapfumaMukwazhi@188412402/aws-threat-detection@1503543818:pull_request
+```
+
+GitHub includes the owner's and repo's **numeric IDs**. The trust policies now pin them, which also closes **repojacking**: if this repo were deleted and someone re-created the same name, their tokens would carry a different repo ID and be rejected.
+
+### Proof: an insecure change can't ship
+
+A demo PR weakened the audit-log bucket (`block_public_policy = false`, `enable_log_file_validation = false`):
+
+1. **Laptop:** the pre-commit hook blocked it (checkov FAIL).
+2. **Skipped with `--no-verify`** (the scenario CI exists for) and opened as PR #2.
+3. **CI:** checkov failed the required check, so **merging was blocked**:
+
+```text
+Passed checks: 185, Failed checks: 3, Skipped checks: 19
+CKV_AWS_54   Ensure S3 bucket has block public policy enabled     → aws_s3_bucket_public_access_block.trail_logs
+CKV_AWS_36   Ensure CloudTrail log file validation is enabled     → aws_cloudtrail.security
+CKV2_AWS_6   Ensure that S3 bucket has a Public Access block      → aws_s3_bucket.trail_logs
+```
+
+4. Even if it had merged, the apply needs a human approval, and the apply role is **denied** from stopping or deleting the trail.
 
 ---
 
 ## Deploy
 
-Requires: an AWS account, AWS CLI v2, a CloudTrail trail (multi-region recommended). Replace `REGION` / `ACCOUNT_ID` placeholders in `infra/*-policy.json` first.
+Requires: an AWS account, Terraform ≥ 1.10, AWS CLI v2. Changes after the first deploy go through pull requests and the pipeline above.
 
 ```bash
-# 1. Alerts
-aws sns create-topic --name threat-alerts
+# 1. Bootstrap (once, as an admin, locally): state bucket, OIDC provider, CI roles, permissions boundary.
+#    Edit `github_sub_prefix` in terraform/bootstrap/ci-roles.tf to YOUR repo's owner@id/repo@id first.
+cd terraform/bootstrap
+terraform init && terraform apply
+
+# 2. Main stack: detection pipeline, trail, alerts.
+cd ..
+terraform init -backend-config="bucket=tfstate-<ACCOUNT_ID>-us-east-2"
+terraform apply
+
+# 3. Subscribe to alerts (deliberately not in Terraform: it would put an email address in the repo).
 aws sns subscribe --topic-arn <TOPIC_ARN> --protocol email --notification-endpoint you@example.com
-
-# 2. Role
-aws iam create-role --role-name threat-responder-role --assume-role-policy-document file://infra/lambda-trust.json
-aws iam attach-role-policy --role-name threat-responder-role \
-  --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
-aws iam put-role-policy --role-name threat-responder-role --policy-name threat-responder-permissions \
-  --policy-document file://infra/responder-policy.json
-
-# 3. Function
-zip -r function.zip lambda_function.py responder -x "*__pycache__*"
-aws lambda create-function --function-name threat-responder --runtime python3.13 \
-  --handler lambda_function.lambda_handler --role <ROLE_ARN> --zip-file fileb://function.zip \
-  --timeout 60 --memory-size 256 \
-  --environment "Variables={TOPIC_ARN=<TOPIC_ARN>,USE_AI=false}"
-
-# 4. One EventBridge rule per detection (repeat for each infra/rule-*.json)
-aws events put-rule --name detect-sg-ingress --event-pattern file://infra/rule-sg-ingress.json
-aws lambda add-permission --function-name threat-responder --statement-id eventbridge-sg-ingress \
-  --action lambda:InvokeFunction --principal events.amazonaws.com --source-arn <RULE_ARN>
-aws events put-targets --rule detect-sg-ingress --targets "Id"="1","Arn"="<LAMBDA_ARN>"
 ```
 
-**Root sign-in alerts** need a rule in `us-east-1` using `infra/rule-root-login.json`, targeting the responder region's default event bus through a role (`infra/eventbridge-trust.json` + `infra/forwarder-policy.json`).
+Then in GitHub: add the `AWS_ACCOUNT_ID` repository secret, create a `production` environment (required reviewer, `main` only, admin bypass **off**), and protect `main` with the 4 CI checks. Enable the local hook with `git config core.hooksPath .githooks`.
 
-| Env var | Default | Purpose |
+| Lambda env var | Default | Purpose |
 |---|---|---|
 | `TOPIC_ARN` | – | SNS topic for alerts |
 | `AUTO_REMEDIATE` | `true` | `false` = alert-only mode |
@@ -257,8 +332,10 @@ aws events put-targets --rule detect-sg-ingress --targets "Id"="1","Arn"="<LAMBD
 - **Root sign-in was validated synthetically**, using `aws events test-event-pattern` plus a direct Lambda invoke with a real-format event. I didn't sign in as root to test it.
 - **SG / S3 / CloudTrail rules are deployed in one region.** CloudTrail captures every region, but EventBridge rules are per region, so full coverage means deploying the rules in each active region (or one org-level bus).
 - **Bucket-level only:** account-level Block Public Access changes (`PutAccountPublicAccessBlock`) and object ACLs aren't covered.
-- **Deployed with the CLI, not infrastructure-as-code.** Next step: Terraform with checkov scanning in CI.
-- **Broad resources where AWS makes narrow ones awkward:** `s3:PutBucketPublicAccessBlock` on all buckets (it can only *add* protection) and `bedrock:InvokeModel` on `*` (could be pinned to the inference profile and model ARNs).
+- **`s3:PutBucketPublicAccessBlock` on all buckets:** needed to re-lock *any* bucket, and it can only *add* protection.
+- **CI roles use `ReadOnlyAccess` for reads.** It avoids AccessDenied churn during `terraform plan`, but it's broad. A tighter custom read policy (with the existing explicit denies) is the next step.
+- **The apply role can still update the Lambda's trust policy** (`iam:UpdateAssumeRolePolicy` can't be condition-restricted by content). The permissions boundary caps what that role could ever do.
+- **Accepted checkov risks** (no customer-managed KMS keys, no replication, 90-day retention) are cost decisions for a lab. Each one is documented in the code where it applies.
 - **Email only:** no deduplication, ticketing, or paging. A real SOC would route to Slack/PagerDuty/SIEM.
 - This complements, and doesn't replace, managed services like GuardDuty and Security Hub. Its purpose is showing how detection-as-code and safe auto-response work.
 
@@ -276,7 +353,18 @@ responder/
   root_login.py             root console sign-in severity
   mitre.py                  deterministic MITRE ATT&CK mapping
   incident_report.py        subjects, redaction, Bedrock summary
-infra/                      EventBridge patterns, trust policies, least-privilege policy templates
+infra/                      EventBridge event patterns + trust policies (read by Terraform AND the tests)
+terraform/
+  versions.tf               providers (us-east-2 + us-east-1 alias), S3 backend with native locking
+  main.tf                   the `detections` map: one entry drives each rule, target, and permission
+  responder.tf              Lambda, IAM role (+ boundary), DLQ + alarm, log group, SNS topic
+  eventbridge.tf            detection rules, cross-region root-login forwarder
+  cloudtrail.tf             trail + hardened log bucket
+  bootstrap/                state bucket, GitHub OIDC provider, CI roles, permissions boundary (human-applied only)
+.github/workflows/
+  ci.yml                    pytest, terraform fmt/validate, checkov, gitleaks (required checks)
+  terraform.yml             plan on PR (read-only role) / apply on merge (gated role)
+.githooks/pre-commit        the same checks, locally, before every commit
 tests/                      21 saved events + pytest suite
 ```
 
