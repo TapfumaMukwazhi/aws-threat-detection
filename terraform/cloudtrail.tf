@@ -1,5 +1,9 @@
 # ---------- Log bucket ----------
 resource "aws_s3_bucket" "trail_logs" {
+  #checkov:skip=CKV_AWS_145:SSE-S3 encrypts at rest; a KMS CMK for CloudTrail is deferred (cost + key-policy complexity), noted in README.
+  #checkov:skip=CKV_AWS_144:Single-region lab; cross-region replication doubles storage cost.
+  #checkov:skip=CKV2_AWS_62:No consumer for object-level events; detection runs on EventBridge API events instead.
+  #checkov:skip=CKV_AWS_18:Access logging needs another bucket (itself flagged); bucket config changes are already recorded by CloudTrail.
   bucket = "cloudtrail-logs-${local.account_id}"
 
   lifecycle {
@@ -32,14 +36,31 @@ resource "aws_s3_bucket_ownership_controls" "trail_logs" {
   }
 }
 
-resource "aws_s3_bucket_lifecycle_configuration" "trail_logs" {
+# Versioning: an overwritten or deleted log file can be recovered (log file validation
+# DETECTS tampering; versioning lets you RECOVER from it).
+resource "aws_s3_bucket_versioning" "trail_logs" {
   bucket = aws_s3_bucket.trail_logs.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "trail_logs" {
+  bucket     = aws_s3_bucket.trail_logs.id
+  depends_on = [aws_s3_bucket_versioning.trail_logs]
+
   rule {
     id     = "expire-90-days"
     status = "Enabled"
     filter {}
     expiration {
       days = 90
+    }
+    noncurrent_version_expiration {
+      noncurrent_days = 90
+    }
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
     }
   }
 }
@@ -89,7 +110,10 @@ resource "aws_s3_bucket_policy" "trail_logs" {
 
 # ---------- The trail ----------
 resource "aws_cloudtrail" "security" {
-  name                          = local.trail_name
+  #checkov:skip=CKV_AWS_35:SSE-S3 encrypts logs at rest; a KMS CMK is deferred (cost + key-policy complexity), noted in README.
+  #checkov:skip=CKV_AWS_252:CloudTrail SNS only announces log-file delivery; real-time detection runs through EventBridge.
+  #checkov:skip=CKV2_AWS_10:CloudWatch Logs integration exists for metric-filter alarms; EventBridge rules provide real-time detection instead.
+  name                         = local.trail_name
   s3_bucket_name                = aws_s3_bucket.trail_logs.id
   is_multi_region_trail         = true
   include_global_service_events = true

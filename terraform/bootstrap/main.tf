@@ -25,6 +25,10 @@ locals {
 }
 
 resource "aws_s3_bucket" "state" {
+  #checkov:skip=CKV_AWS_145:SSE-S3 encrypts state at rest; a KMS CMK is deferred (cost), noted in README.
+  #checkov:skip=CKV_AWS_144:Versioning provides recovery; cross-region replication is out of scope for a single-region lab.
+  #checkov:skip=CKV2_AWS_62:No consumer for object-level events on the state bucket.
+  #checkov:skip=CKV_AWS_18:Access logging needs a second bucket; deferred (CloudTrail S3 data events are the alternative).
   bucket = local.bucket_name
 
   lifecycle {

@@ -1,7 +1,14 @@
+locals {
+  # Cross-region inference profile (what the Lambda calls) and the model it routes to.
+  model_id            = "us.amazon.nova-micro-v1:0"
+  foundation_model_id = trimprefix(local.model_id, "us.")
+}
+
 # ---------- Alerts ----------
 # The email subscription is intentionally NOT managed here: it would put a personal
 # address in the repo, and SNS email subscriptions need a human to confirm them anyway.
 resource "aws_sns_topic" "alerts" {
+  #checkov:skip=CKV_AWS_26:The AWS-managed aws/sns key blocks CloudWatch alarm delivery (key policy can't be edited); a CMK costs $1/mo. Messages contain no secrets and are transient.
   name = "threat-alerts"
 }
 
@@ -38,10 +45,20 @@ data "aws_iam_policy_document" "responder" {
     actions   = ["cloudtrail:StartLogging"]
     resources = ["arn:aws:cloudtrail:${local.region}:${local.account_id}:trail/*"]
   }
+  # Scoped to ONE model (was "*"): the inference profile in this region, plus the
+  # foundation model in whichever US region the profile routes the request to.
   statement {
-    sid       = "AiIncidentSummaries"
-    actions   = ["bedrock:InvokeModel"]
-    resources = ["*"]
+    sid     = "AiIncidentSummaries"
+    actions = ["bedrock:InvokeModel"]
+    resources = [
+      "arn:aws:bedrock:${local.region}:${local.account_id}:inference-profile/${local.model_id}",
+      "arn:aws:bedrock:*::foundation-model/${local.foundation_model_id}",
+    ]
+  }
+  statement {
+    sid       = "SendFailedEventsToDlq"
+    actions   = ["sqs:SendMessage"]
+    resources = [aws_sqs_queue.responder_dlq.arn]
   }
 }
 
@@ -52,10 +69,36 @@ resource "aws_iam_role_policy" "responder" {
 }
 
 # ---------- Logs ----------
-# Imported as-is (no retention = logs kept forever). Setting 90 days is the one intentional fix.
 resource "aws_cloudwatch_log_group" "responder" {
+  #checkov:skip=CKV_AWS_338:90-day retention is a deliberate lab cost choice; production would follow its compliance requirement (e.g. 365 days for PCI).
+  #checkov:skip=CKV_AWS_158:Encrypted at rest by default with an AWS-managed key; a CMK ($1/mo) is deferred.
   name              = "/aws/lambda/threat-responder"
   retention_in_days = 90
+}
+
+# ---------- Failed-event safety net ----------
+# EventBridge invokes the Lambda asynchronously. If it still fails after Lambda's retries,
+# the event would be silently dropped - a missed attack. The DLQ keeps it, and the alarm
+# tells a human.
+resource "aws_sqs_queue" "responder_dlq" {
+  name                      = "threat-responder-dlq"
+  message_retention_seconds = 1209600 # 14 days to investigate
+  sqs_managed_sse_enabled   = true
+}
+
+resource "aws_cloudwatch_metric_alarm" "responder_dlq" {
+  alarm_name          = "threat-responder-failed-events"
+  alarm_description   = "A detection event failed processing after retries - a threat may have gone unhandled. Inspect the threat-responder-dlq queue."
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  dimensions          = { QueueName = aws_sqs_queue.responder_dlq.name }
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
 }
 
 # ---------- Lambda ----------
@@ -79,6 +122,11 @@ data "archive_file" "responder" {
 }
 
 resource "aws_lambda_function" "responder" {
+  #checkov:skip=CKV_AWS_117:Calls only public AWS APIs; a VPC would need a NAT gateway (~$32/mo) and adds no protection here.
+  #checkov:skip=CKV_AWS_115:A concurrency cap would let an attacker flood events to exhaust it and suppress real detections; EventBridge retries for 24h.
+  #checkov:skip=CKV_AWS_173:Environment variables hold no secrets (topic ARN, model ID, a flag); encrypted at rest with the AWS-managed key.
+  #checkov:skip=CKV_AWS_50:X-Ray tracing is not needed at this scale; CloudWatch logs cover debugging.
+  #checkov:skip=CKV_AWS_272:Deferred - code is deployed only through the CI pipeline; AWS Signer is a later hardening step.
   function_name    = "threat-responder"
   role             = aws_iam_role.responder.arn
   runtime          = "python3.13"
@@ -92,11 +140,16 @@ resource "aws_lambda_function" "responder" {
     variables = {
       TOPIC_ARN = aws_sns_topic.alerts.arn
       USE_AI    = "true"
-      MODEL_ID  = "us.amazon.nova-micro-v1:0"
+      MODEL_ID  = local.model_id
     }
   }
 
-  depends_on = [aws_cloudwatch_log_group.responder]
+  dead_letter_config {
+    target_arn = aws_sqs_queue.responder_dlq.arn
+  }
+
+  # The role must be allowed to write to the DLQ BEFORE the Lambda is pointed at it.
+  depends_on = [aws_cloudwatch_log_group.responder, aws_iam_role_policy.responder]
 }
 
 resource "aws_lambda_permission" "eventbridge" {
