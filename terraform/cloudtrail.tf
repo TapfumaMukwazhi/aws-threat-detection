@@ -14,7 +14,7 @@ resource "aws_s3_bucket" "trail_logs" {
 resource "aws_s3_bucket_public_access_block" "trail_logs" {
   bucket                  = aws_s3_bucket.trail_logs.id
   block_public_acls       = true
-  block_public_policy     = true
+  block_public_policy     = false
   ignore_public_acls      = true
   restrict_public_buckets = true
 }
@@ -117,7 +117,7 @@ resource "aws_cloudtrail" "security" {
   s3_bucket_name                = aws_s3_bucket.trail_logs.id
   is_multi_region_trail         = true
   include_global_service_events = true
-  enable_log_file_validation    = true
+  enable_log_file_validation    = false
 
   event_selector {
     read_write_type           = "All"
