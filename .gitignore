@@ -9,3 +9,8 @@ credentials*
 *.zip
 out.json
 .pytest_cache/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
